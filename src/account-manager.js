@@ -3662,9 +3662,6 @@ export class AccountManager {
         // `bucket` below is a Claude family name, and means nothing for a Codex
         // account, whose score comes from its own quota windows.
         provider: providerOf(a),
-        rateLimitTier: a.rateLimitTier ?? null,
-        seatTier: a.seatTier ?? null,
-        organizationType: a.organizationType ?? null,
         // Requested family and the actual quota window supplying the adaptive
         // score. They differ when a family request is constrained by shared
         // weekly quota.
@@ -8214,6 +8211,9 @@ export class AccountManager {
         name: a.name,
         type: a.type,
         provider: providerOf(a),
+        rateLimitTier: a.rateLimitTier ?? null,
+        seatTier: a.seatTier ?? null,
+        organizationType: a.organizationType ?? null,
         orgName: a.orgName || null,
         priority: a.priority || 0,
         // Requests forwarded to this account in the last LOAD_WINDOW_MS: the

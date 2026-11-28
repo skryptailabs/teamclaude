@@ -7,6 +7,7 @@ import { quotaTier } from './quota-summary.js';
 import { providerOf } from './provider.js';
 
 const HOUR = 3_600_000;
+const MAX_READING_AGE = 15 * 60_000;
 const safeTime = value => Number.isFinite(value) && value > 0 ? new Date(value).toISOString() : null;
 
 function manualFor(account, manual) {
@@ -17,15 +18,26 @@ function manualFor(account, manual) {
 }
 
 /** A provider-observed view at a single instant. */
-export function buildCreditsView(accounts, manual = {}, now = Date.now()) {
+export function buildCreditsView(accounts, manual = {}, now = Date.now(), probeRows = []) {
   return {
     schema: 1,
     observedAt: new Date(now).toISOString(),
-    accounts: accounts.filter(a => a.type === 'oauth' && ['anthropic', 'codex'].includes(providerOf(a))).map(account => {
+    accounts: accounts.map((account, index) => ({ account, probe: probeRows[index] }))
+      .filter(({ account }) => account.type === 'oauth' && ['anthropic', 'codex'].includes(providerOf(account)))
+      .map(({ account, probe }) => {
       const q = account.quota ?? {};
       const reading = q.resetCredits ?? null;
       const provider = providerOf(account);
-      const detailRows = Array.isArray(reading?.details) ? reading.details : null;
+      const probeStarted = Date.parse(probe?.startedAt);
+      const providerSeen = reading?.seenAt;
+      const providerFresh = probe?.name === account.name && probe.status === 'ok'
+        && Number.isFinite(probeStarted) && Number.isFinite(providerSeen)
+        && reading?.probeStartedAt === probeStarted
+        && providerSeen >= probeStarted && now - providerSeen <= MAX_READING_AGE;
+      const detailSeen = reading?.detailsSeenAt;
+      const detailFresh = providerFresh && Number.isFinite(detailSeen)
+        && detailSeen >= probeStarted && now - detailSeen <= MAX_READING_AGE;
+      const detailRows = detailFresh && Array.isArray(reading?.details) ? reading.details : null;
       const complete = detailRows && (reading.available === 0
         || detailRows.reduce((sum, row) => sum + (row.count || 0), 0) === reading.available);
       const details = complete ? detailRows.map(c => ({
@@ -33,12 +45,12 @@ export function buildCreditsView(accounts, manual = {}, now = Date.now()) {
         applicableNow: c.applicableNow === true ? true : c.applicableNow === false ? false : null,
         source: 'provider',
       })) : null;
-      const fallback = details === null ? manualFor(account, manual) : null;
+      const fallback = providerFresh && details === null ? manualFor(account, manual) : null;
       const manualExpiry = fallback?.expires && /^\d{4}-\d{2}-\d{2}$/.test(fallback.expires)
         ? fallback.expires : null;
       const reader = /^[A-Za-z][A-Za-z ]{0,31}$/.test(fallback?.read_by ?? '') ? fallback.read_by : 'manual';
       const readAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/.test(fallback?.read_at ?? '') ? fallback.read_at : 'unknown date';
-      const credits = details ?? (manualExpiry && Number(fallback.credits) === reading?.available
+      const credits = !providerFresh ? [] : details ?? (manualExpiry && Number(fallback.credits) === reading?.available
         ? [{ kind: provider === 'codex' ? 'rate-limit reset' : 'unknown', count: reading.available, expiresAt: manualExpiry,
           applicableNow: reading.applicable === reading.available ? true : reading.applicable === 0 ? false : null,
           source: `${reader} read ${readAt}` }] : []);
@@ -47,16 +59,21 @@ export function buildCreditsView(accounts, manual = {}, now = Date.now()) {
         || String(account.organizationType || '').includes('team');
       return {
         name: account.name, provider,
+        probeStatus: probe?.name === account.name ? probe.status : 'unknown',
+        lastProbeAt: probe?.name === account.name ? probe.lastProbedAt ?? null : null,
+        currentProviderRead: providerFresh,
         plan: provider === 'anthropic' ? (tier.weight == null ? 'unknown' : tier.weight === 1 ? (team ? 'Team standard' : 'Pro') : `${team ? 'Team' : 'Max'} ${tier.weight}x`)
           : q.planType ?? 'unknown',
-        weekPercent: Number.isFinite(q.unified7d) ? Math.round(q.unified7d * 100) : null,
-        naturalResetAt: safeTime(q.unified7dReset),
-        available: Number.isFinite(reading?.available) ? reading.available : null,
-        applicable: Number.isFinite(reading?.applicable) ? reading.applicable : null,
+        weekPercent: providerFresh && Number.isFinite(q.unified7d) ? Math.round(q.unified7d * 100) : null,
+        naturalResetAt: providerFresh ? safeTime(q.unified7dReset) : null,
+        available: providerFresh && Number.isFinite(reading?.available) ? reading.available : null,
+        applicable: providerFresh && Number.isFinite(reading?.applicable) ? reading.applicable : null,
+        lastKnownAvailable: !providerFresh && Number.isFinite(reading?.available) ? reading.available : null,
+        lastKnownWeekPercent: !providerFresh && Number.isFinite(q.unified7d) ? Math.round(q.unified7d * 100) : null,
         providerSeenAt: safeTime(reading?.seenAt),
         detailSeenAt: safeTime(reading?.detailsSeenAt),
-        detailsKnown: details !== null,
-        usedCount: Number.isFinite(reading?.usedCount) ? reading.usedCount : null,
+        detailsKnown: providerFresh && details !== null,
+        usedCount: providerFresh && Number.isFinite(reading?.usedCount) ? reading.usedCount : null,
         credits,
       };
     }),
@@ -109,7 +126,9 @@ export function creditChanges(before, after, now = Date.now()) {
 export function renderCredits(view) {
   const rows = ['ACCOUNT | PLAN | WEEK | NATURAL RESET | CREDITS | EACH CREDIT (expiry; applicable now) | READ AT'];
   for (const account of view.accounts) {
-    const detail = account.credits.length
+    const detail = !account.currentProviderRead
+      ? `unknown (probe ${account.probeStatus}; last known ${account.lastKnownAvailable ?? '?'} at ${account.providerSeenAt ?? '?'})`
+      : account.credits.length
       ? account.credits.map(c => `${c.kind} x${c.count}: ${c.expiresAt ?? 'unknown'}; ${c.applicableNow == null ? 'unknown' : c.applicableNow ? 'yes' : 'no'}${c.source === 'provider' ? '' : ` (${c.source})`}`).join(', ')
       : account.available === 0 ? 'none' : 'expiry: unknown';
     rows.push(`${account.name} | ${account.plan} | ${account.weekPercent == null ? '?' : `${account.weekPercent}%`} | ${account.naturalResetAt ?? '?'} | ${account.available ?? '?'} | ${detail} | ${account.providerSeenAt ?? '?'}`);
@@ -126,10 +145,10 @@ async function readJson(path, allowMissing = false) {
 }
 
 /** Atomic, bounded host snapshot. The config names paths; this module has no fleet-specific default. */
-export async function publishCredits(path, accounts, manualPath = null, now = Date.now()) {
+export async function publishCredits(path, accounts, manualPath = null, now = Date.now(), probeRows = []) {
   const manual = manualPath ? await readJson(manualPath, true).catch(() => null) : null;
   const before = await readJson(path, true);
-  const view = buildCreditsView(accounts, manual, now);
+  const view = buildCreditsView(accounts, manual, now, probeRows);
   view.changes = creditChanges(before, view, now);
   view.events = [...(before?.events ?? []).filter(e => Date.parse(e.observedAt) > now - 24 * HOUR),
     ...view.changes.map(change => ({ ...change, observedAt: view.observedAt }))].slice(-100);

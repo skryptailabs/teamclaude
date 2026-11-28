@@ -2026,7 +2026,7 @@ async function creditsCommand() {
         manual = JSON.parse(await readFile(config.creditsManualPath, 'utf8'));
       } catch { /* no manual attribution is safer than guessing an expiry */ }
     }
-    const view = buildCreditsView(status.accounts ?? [], manual);
+    const view = buildCreditsView(status.accounts ?? [], manual, Date.now(), status.probe?.accounts ?? []);
     await writeStdout(args.includes('--json') ? `${JSON.stringify(view, null, 2)}\n` : `${renderCredits(view)}\n`);
   } catch (err) {
     console.error(`Cannot read credits from the running proxy: ${err?.message || err}`);

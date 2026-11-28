@@ -134,7 +134,8 @@ export class Prober {
         this._probeable(account) && (this._isProbeTarget(account) || this._isCodexProbeTarget(account) || this._isBackendTarget(account)));
       await Promise.all(accounts.map(account => this.probeAccount(account)));
       if (typeof this.config?.creditsSnapshotPath === 'string' && this.config.creditsSnapshotPath) {
-        await publishCredits(this.config.creditsSnapshotPath, this.am.accounts, this.config.creditsManualPath)
+        await publishCredits(this.config.creditsSnapshotPath, this.am.accounts, this.config.creditsManualPath,
+          Date.now(), this.getStatus().accounts)
           .catch(err => this.log(`[TeamClaude] credit snapshot unavailable: ${err?.code || 'write error'}`));
       }
     } finally {
@@ -222,6 +223,7 @@ export class Prober {
       }
 
       this.am.applyUsageData(account.index, usage);
+      if (usage.resetCredits && account.quota?.resetCredits) account.quota.resetCredits.probeStartedAt = startedAt;
       await this._readProfile(account);
       const finishedAt = Date.now();
       this._recordAccount(account, {
@@ -286,6 +288,7 @@ export class Prober {
       usage.creditUsedCount = Array.isArray(details?.credits)
         ? details.credits.filter(c => c.status === 'redeemed').length : null;
       this.am.applyCodexUsageData(account.index, usage);
+      if (usage.resetCredits && account.quota?.resetCredits) account.quota.resetCredits.probeStartedAt = startedAt;
       const finishedAt = Date.now();
       this._recordAccount(account, { status: 'ok', error: null, startedAt, finishedAt, durationMs: finishedAt - startedAt });
     } catch (err) {
