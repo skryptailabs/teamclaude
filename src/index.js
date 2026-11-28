@@ -38,6 +38,7 @@ import { ensureAccountIds } from './account-id.js';
 import * as alias from './alias.js';
 import { ensureCerts, mitmHosts, caCertPath } from './mitm.js';
 import { Prober, probeApplicable } from './prober.js';
+import { buildCreditsView, renderCredits } from './router-credits.js';
 import { CreditMonitor } from './api-credit.js';
 import { ResetCreditRedeemer } from './codex-reset-credits.js';
 import { redeemPolicyWarnings } from './codex-reset-policy.js';
@@ -220,6 +221,10 @@ switch (command) {
     break;
   case 'status':
     await statusCommand();
+    process.exit(0);
+    break;
+  case 'credits':
+    await creditsCommand();
     process.exit(0);
     break;
   case 'attach':
@@ -2004,6 +2009,31 @@ async function statusCommand() {
   }
 }
 
+async function creditsCommand() {
+  const config = await loadOrCreateConfig();
+  const url = `http://localhost:${config.proxy.port}/teamclaude/status`;
+  try {
+    const res = await fetch(url, {
+      headers: { 'x-api-key': config.proxy.apiKey },
+      signal: AbortSignal.timeout(5_000),
+    });
+    if (!res.ok) throw new Error(`status HTTP ${res.status}`);
+    const status = await res.json();
+    let manual = null;
+    if (typeof config.creditsManualPath === 'string' && config.creditsManualPath) {
+      try {
+        const { readFile } = await import('node:fs/promises');
+        manual = JSON.parse(await readFile(config.creditsManualPath, 'utf8'));
+      } catch { /* no manual attribution is safer than guessing an expiry */ }
+    }
+    const view = buildCreditsView(status.accounts ?? [], manual, Date.now(), status.probe?.accounts ?? []);
+    await writeStdout(args.includes('--json') ? `${JSON.stringify(view, null, 2)}\n` : `${renderCredits(view)}\n`);
+  } catch (err) {
+    console.error(`Cannot read credits from the running proxy: ${err?.message || err}`);
+    process.exit(1);
+  }
+}
+
 // ── attach ──────────────────────────────────────────────────
 
 // The interactive dashboard against a server that is ALREADY running. A proxy
@@ -3508,6 +3538,7 @@ Commands:
                       'print' writes the unit to stdout without touching anything)
   status [--json]     Show rich proxy/account/probe status (live)
                       Use --color=always|never to control ANSI colors
+  credits [--json]    Show each subscription's reset credits, expiry and applicability
   attach              Open the live dashboard against a running server; s
                       switches account, R reloads config, q leaves it running
   dashboard           Open the web dashboard of a running server in the browser
