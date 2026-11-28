@@ -832,7 +832,29 @@ export function normalizeUsagePayload(data, now = Date.now()) {
     // line, the TUI tag and the dashboard badge read both without knowing
     // which provider the account is on.
     resetCredits: bankedResets(data?.cedar_ember, now),
+    creditDetails: claudeCreditDetails(data?.cedar_ember, now),
+    creditUsedCount: Array.isArray(data?.cedar_ember?.grants)
+      ? data.cedar_ember.grants.reduce((sum, grant) => sum + Math.max(0,
+        (creditCount(grant?.resets_total) ?? 0) - (creditCount(grant?.resets_left) ?? 0)), 0) : null,
   };
+}
+
+/** Read-only credit rows. Never copy grant ids: they are redemption handles. */
+export function claudeCreditDetails(block, now = Date.now()) {
+  if (block?.eligible !== true || !Array.isArray(block.grants)) return null;
+  return block.grants.flatMap(grant => {
+    if (!grant || typeof grant !== 'object') return [];
+    const count = creditCount(grant.resets_left);
+    if (!count) return [];
+    const expiry = typeof grant.ends_at === 'string' ? Date.parse(grant.ends_at) : NaN;
+    if (Number.isFinite(expiry) && expiry <= now) return [];
+    const clears = Array.isArray(grant.clears) ? grant.clears : [];
+    const kind = isFableReset(clears) ? 'Fable reset'
+      : clears.includes('seven_day') ? 'week reset'
+        : clears.includes('five_hour') ? 'rate-limit reset' : 'unknown';
+    return [{ kind, count, expiresAt: Number.isFinite(expiry) ? expiry : null,
+      applicableNow: grant.usable_now === true && grant.paused !== true }];
+  });
 }
 
 /**

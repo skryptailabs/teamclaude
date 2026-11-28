@@ -160,6 +160,7 @@ export async function fetchResetCreditDetails(account, { fetchImpl = proxyFetch,
     const res = await fetchImpl(url, {
       headers: codexHeaders(account),
       signal: AbortSignal.timeout(timeoutMs),
+      routing: account.routing ?? null,
     });
     if (!res.ok) return { error: `HTTP ${res.status}`, status: res.status, retryAt: resetRetryAt(res) };
     const data = await res.json();
