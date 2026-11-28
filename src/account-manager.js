@@ -3678,6 +3678,9 @@ export class AccountManager {
         // `bucket` below is a Claude family name, and means nothing for a Codex
         // account, whose score comes from its own quota windows.
         provider: providerOf(a),
+        rateLimitTier: a.rateLimitTier ?? null,
+        seatTier: a.seatTier ?? null,
+        organizationType: a.organizationType ?? null,
         // Requested family and the actual quota window supplying the adaptive
         // score. They differ when a family request is constrained by shared
         // weekly quota.
@@ -7375,7 +7378,7 @@ export class AccountManager {
     // still worth. Typed through CodexLearnedQuota, which declares the field
     // for both providers; the empty-quota shape does not seed it.
     if (usage.resetCredits) {
-      /** @type {typeof q & CodexLearnedQuota} */ (q).resetCredits = { ...usage.resetCredits, seenAt: now };
+      /** @type {typeof q & CodexLearnedQuota} */ (q).resetCredits = { ...usage.resetCredits, details: usage.creditDetails ?? null, detailsSeenAt: Array.isArray(usage.creditDetails) ? now : null, usedCount: usage.creditUsedCount ?? null, seenAt: now };
     }
 
     // Paid overage. Replaced wholesale like the buckets above, and announced
@@ -7429,7 +7432,7 @@ export class AccountManager {
     // Stamped, because nothing else refreshes it: a payload that mentions no
     // credits leaves the last reading alone rather than blanking it, so the
     // age is the only thing that says how much the number is worth.
-    if (usage.resetCredits) q.resetCredits = { ...usage.resetCredits, seenAt: Date.now() };
+    if (usage.resetCredits) q.resetCredits = { ...usage.resetCredits, details: usage.creditDetails ?? null, detailsSeenAt: usage.creditDetailsSeenAt ?? null, usedCount: usage.creditUsedCount ?? null, seenAt: Date.now() };
     if (Array.isArray(usage.modelBuckets)) {
       q.codexModelBuckets = Object.fromEntries(usage.modelBuckets.slice(0, MAX_CODEX_MODEL_BUCKETS)
         .filter(bucket => bucket?.slug)

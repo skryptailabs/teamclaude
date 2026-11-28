@@ -13,6 +13,8 @@ import { rememberResetReading } from './reset-readings.js';
 import { fetchBackendQuota, hasBackendQuota } from './backend-quota.js';
 import { providerOf } from './provider.js';
 import { fetchCodexUsage } from './codex-usage.js';
+import { fetchResetCreditDetails } from './codex-reset-credits.js';
+import { publishCredits } from './router-credits.js';
 
 // Node's timers take a 32-bit signed delay: anything above 2^31-1 ms is
 // coerced to 1 ms, so an interval large enough to mean "practically never"
@@ -68,13 +70,14 @@ export class Prober {
   // `config` is the SHARED config object, not a snapshot: `probeDisabledAccounts`
   // is read off it per cycle, so a TUI toggle or a reload applies on the next
   // probe without a reschedule.
-  constructor(accountManager, { intervalMs = 0, probeFn = fetchUsage, codexProbeFn = fetchCodexUsage, profileFn = null, profileIntervalMs = PROFILE_RECHECK_MS, backendFn = fetchBackendQuota, timeoutMs = 10_000, config = null, log = (/** @type {string} */ line) => console.log(line) } = {}) {
+  constructor(accountManager, { intervalMs = 0, probeFn = fetchUsage, codexProbeFn = fetchCodexUsage, codexDetailsFn = fetchResetCreditDetails, profileFn = null, profileIntervalMs = PROFILE_RECHECK_MS, backendFn = fetchBackendQuota, timeoutMs = 10_000, config = null, log = (/** @type {string} */ line) => console.log(line) } = {}) {
     this.am = accountManager;
-    /** @type {{ probeDisabledAccounts?: boolean } | null} */
+    /** @type {{ probeDisabledAccounts?: boolean, creditsSnapshotPath?: string, creditsManualPath?: string } | null} */
     this.config = config;
     this.intervalMs = clampInterval(intervalMs);
     this.probeFn = probeFn;
     this.codexProbeFn = codexProbeFn;
+    this.codexDetailsFn = codexDetailsFn;
     this.profileFn = profileFn;
     this.profileIntervalMs = profileIntervalMs;
     // By account object: names are not unique.
@@ -130,6 +133,10 @@ export class Prober {
       const accounts = this.am.accounts.filter(account =>
         this._probeable(account) && (this._isProbeTarget(account) || this._isCodexProbeTarget(account) || this._isBackendTarget(account)));
       await Promise.all(accounts.map(account => this.probeAccount(account)));
+      if (typeof this.config?.creditsSnapshotPath === 'string' && this.config.creditsSnapshotPath) {
+        await publishCredits(this.config.creditsSnapshotPath, this.am.accounts, this.config.creditsManualPath)
+          .catch(err => this.log(`[TeamClaude] credit snapshot unavailable: ${err?.code || 'write error'}`));
+      }
     } finally {
       this.lastRunFinishedAt = Date.now();
       this._running = false;
@@ -261,6 +268,23 @@ export class Prober {
         this._recordAccount(account, { status: usage?.error ? 'error' : 'timeout', error: usage?.error || 'probe timed out', startedAt, finishedAt, durationMs: finishedAt - startedAt });
         return;
       }
+      // The usage endpoint states counts but no expiry. Its separate read-only
+      // detail endpoint states each expires_at; a failed detail read must not
+      // turn a known count into zero or pretend its expiry is known.
+      const details = this.config?.creditsSnapshotPath
+        ? await this._withTimeout(this.codexDetailsFn(account))
+          .catch(() => ({ error: 'credit detail unavailable' }))
+        : { error: 'credit detail view not configured' };
+      usage.creditDetails = Array.isArray(details?.credits)
+        ? details.credits.filter(c => c.status === 'available').map(c => ({
+          kind: 'rate-limit reset', count: 1, expiresAt: c.expiresAt,
+          applicableNow: c.supportedByPlan !== true ? false
+            : usage.resetCredits?.applicable === usage.resetCredits?.available ? true
+              : usage.resetCredits?.applicable === 0 ? false : null,
+        })) : null;
+      usage.creditDetailsSeenAt = Array.isArray(usage.creditDetails) ? Date.now() : null;
+      usage.creditUsedCount = Array.isArray(details?.credits)
+        ? details.credits.filter(c => c.status === 'redeemed').length : null;
       this.am.applyCodexUsageData(account.index, usage);
       const finishedAt = Date.now();
       this._recordAccount(account, { status: 'ok', error: null, startedAt, finishedAt, durationMs: finishedAt - startedAt });

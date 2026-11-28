@@ -50,6 +50,7 @@ Already logged into Claude Code? `teamclaude import` takes its credentials inste
 ```bash
 teamclaude accounts          # accounts with tier and token status
 teamclaude status            # live proxy status, needs a running server
+teamclaude credits           # each subscription's reset credits and expiry
 teamclaude disable <name>    # pause an account without removing it
 teamclaude priority <name> 1 # rotation order, lower = preferred
 teamclaude alias --install   # make plain `claude` go through the proxy
@@ -57,6 +58,8 @@ teamclaude help              # everything else
 ```
 
 In the local TUI, **r** opens the account picker and its **Resets** panel. Choose a banked Claude reset or Codex reset credit, press **Enter** to review the warnings, then **y** to spend it. **r** reads fresh details; **Esc** closes the panel. A spend cannot be undone.
+
+`credits` reads the last provider probe; it does not spend a credit. Set `quotaProbeSeconds` and `creditsSnapshotPath` to write a safe JSON snapshot after each probe. Claude's usage response gives grant expiry directly. ChatGPT's `/wham/usage` gives credit counts but no expiry; its separate read-only `/wham/rate-limit-reset-credits` response gives `expires_at` for each credit. If that detail read fails, expiry stays unknown. `creditsManualPath` can point at an attributed operator reading for accounts whose provider expiry is unavailable.
 
 Full reference, including [TUI keys](docs/usage.md#tui-keyboard-shortcuts): [docs/usage.md](docs/usage.md).
 
